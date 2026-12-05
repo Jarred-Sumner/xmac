@@ -2,15 +2,6 @@
 
 export const VERSION = "0.1.0";
 
-/**
- * Apple's merged software-update catalog. The leading numbers are the macOS
- * major versions the catalog covers; the "26-..." catalog is a strict
- * superset of the older ones and includes every Command Line Tools release
- * back to ~2021 plus the newest ones.
- */
-export const DEFAULT_SUCATALOG =
-  "https://swscan.apple.com/content/catalogs/others/index-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz";
-
 export const USER_AGENT = `xmac/${VERSION} (Software%20Update; like swupd)`;
 
 /** An expected, user-facing failure. Printed without a stack trace. */
@@ -19,7 +10,7 @@ export class XmacError extends Error {}
 /** Options shared by every command. */
 export interface GlobalOpts {
   cacheDir: string;
-  catalog: string;
+  catalog?: string;
   offline: boolean;
   json: boolean;
 }

@@ -5,9 +5,18 @@ import * as path from "node:path";
 import { humanSize, log, USER_AGENT, XmacError } from "./util";
 import { note, ok, Progress } from "./ui";
 
+export class HttpStatusError extends XmacError {
+  constructor(
+    url: string,
+    readonly status: number,
+  ) {
+    super(`GET ${url}: HTTP ${status}`);
+  }
+}
+
 export async function httpGet(
   url: string,
-  opts: { range?: [number, number]; retries?: number } = {},
+  opts: { range?: [number, number]; retries?: number; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const retries = opts.retries ?? 3;
   let lastErr: unknown;
@@ -20,12 +29,13 @@ export async function httpGet(
     try {
       const headers: Record<string, string> = { "User-Agent": USER_AGENT };
       if (opts.range) headers["Range"] = `bytes=${opts.range[0]}-${opts.range[1]}`;
-      const res = await fetch(url, { headers, redirect: "follow" });
+      const res = await fetch(url, { headers, redirect: "follow", signal: opts.signal });
       if (res.status === 200 || res.status === 206) return res;
+      await res.body?.cancel();
       // 4xx other than 429 won't get better with retries.
       if (res.status >= 400 && res.status < 500 && res.status !== 429)
-        throw new XmacError(`GET ${url}: HTTP ${res.status}`);
-      lastErr = new XmacError(`GET ${url}: HTTP ${res.status}`);
+        throw new HttpStatusError(url, res.status);
+      lastErr = new HttpStatusError(url, res.status);
     } catch (e) {
       if (e instanceof XmacError) throw e;
       lastErr = e;

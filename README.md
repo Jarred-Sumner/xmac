@@ -16,10 +16,10 @@ no Apple ID, no Mac, no Xcode, and nothing redistributed.
 
 ```console
 $ xmac splat --accept-license
-Selected Command Line Tools for Xcode 26.5: MacOSX26.5.sdk
-  MacOSX26.5.sdk ████████████████████████████ 100% 58.8 MiB / 58.8 MiB
-SDK: MacOSX26.5.sdk (macOS 26.5)
-  32350 files, 9930 directories, 7451 symlinks, 730 MiB
+Selected Command Line Tools for Xcode 27.2: MacOSX27.2.sdk
+  MacOSX27.2.sdk ████████████████████████████ 100% 68.2 MiB / 68.2 MiB
+SDK: MacOSX27.2.sdk (macOS 27.2)
+  33512 files, 11074 directories, 8193 symlinks, 906 MiB
 
 $ ./xmac-sdk/bin/arm64-apple-darwin-cc -framework CoreFoundation -o hello hello.c
 $ file hello
@@ -125,13 +125,20 @@ Downloads are cached in `./.xmac-cache` (override with `--cache-dir` or
 `XMAC_CACHE_DIR`) and verified against the SHA-1 checksums embedded in the
 package's signed table of contents.
 
+When the catalog cache is refreshed (after 24 hours, or with
+`xmac list --refresh`), xmac checks Apple for newer public macOS merged
+catalogs. Discovery follows Apple's catalog naming convention; use
+`--catalog <URL>` or `XMAC_CATALOG` to pin a specific catalog.
+
 <details>
 <summary><strong><code>xmac list</code> — what's available right now</strong></summary>
 
 ```console
 $ xmac list
   CLT   RELEASED    PRODUCT    SDKS
-  26.5  2026-05-11  047-91568  MacOSX26.5 (58.8 MiB), MacOSX15.4 (53.2 MiB)
+  27.2  2026-10-29  142-50405  MacOSX26.5 (58.8 MiB), MacOSX27.2 (68.2 MiB)
+  26.6  2026-06-26  140-17812  MacOSX15.4 (53.2 MiB), MacOSX26.5 (58.8 MiB)
+  26.5  2026-05-11  047-91568  MacOSX15.4 (53.2 MiB), MacOSX26.5 (58.8 MiB)
   16.4  2025-05-28  082-41241  MacOSX15 (55.8 MiB),   MacOSX14 (56.7 MiB)
   16.2  2025-04-14  072-44426  MacOSX15 (54.5 MiB),   MacOSX14 (56.7 MiB)
   15.3  2024-03-05  052-59890  MacOSX14 (56.6 MiB),   MacOSX13 (48.7 MiB)
@@ -140,7 +147,7 @@ $ xmac list
 ```
 
 Coverage is whatever Apple currently serves — a rolling window, today spanning
-macOS 10.15 → 26.5. Older SDKs (back to ~10.12) are reachable by pointing
+macOS 10.15 → 27.2. Older SDKs (back to ~10.12) are reachable by pointing
 `--catalog` at one of Apple's older sucatalog URLs. xmac figures out which
 `MacOSX*.sdk` is inside each package _without downloading it_, using two HTTP
 range requests per package.
