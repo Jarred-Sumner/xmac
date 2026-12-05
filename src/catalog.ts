@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { asBuffer, compareVersions, log, mapLimit, XmacError, type GlobalOpts } from "./util";
-import { httpGetBytes } from "./net";
+import { httpGet, httpGetBytes, HttpStatusError } from "./net";
 import { parsePlist, type PlistValue } from "./xml";
 import { parseXarHeader, parseXarToc } from "./xar";
 import { decompressWith } from "./exec";
@@ -52,6 +52,7 @@ export interface CltRelease {
 
 export interface Manifest {
   catalogUrl: string;
+  catalogMode?: "auto";
   fetchedAt: string;
   releases: CltRelease[];
 }
@@ -79,8 +80,17 @@ function isSdkPackage(url: string): boolean {
   return /^CLTools_.*SDK.*\.pkg$/i.test(f) && !/DevSDK_Remove/i.test(f);
 }
 
-async function fetchCatalog(catalogUrl: string): Promise<PlistValue> {
-  let data = await httpGetBytes(catalogUrl);
+function isSdkPayload(p: CatalogPackage): boolean {
+  // Tiny stub packages are uninstall/cleanup helpers.
+  return isSdkPackage(p.url) && p.size > 1024 * 1024;
+}
+
+async function fetchCatalog(catalogUrl: string, probe = false): Promise<PlistValue> {
+  const response = await httpGet(
+    catalogUrl,
+    probe ? { retries: 0, signal: AbortSignal.timeout(5000) } : undefined,
+  );
+  let data: Uint8Array = new Uint8Array(await response.arrayBuffer());
   if (data[0] === 0x1f && data[1] === 0x8b) data = zlib.gunzipSync(data);
   return parsePlist(new TextDecoder().decode(data));
 }
@@ -125,6 +135,42 @@ function extractCltProducts(catalog: PlistValue): {
     });
   }
   return out;
+}
+
+const BASE_CATALOG_MAJOR = 27;
+const BASE_CATALOG_VERSIONS = `${BASE_CATALOG_MAJOR}-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard`;
+
+function mergedCatalogUrl(versions: string): string {
+  return `https://swscan.apple.com/content/catalogs/others/index-${versions}.merged-1.sucatalog.gz`;
+}
+
+async function discoverCatalog(override?: string) {
+  let catalogUrl = override ?? mergedCatalogUrl(BASE_CATALOG_VERSIONS);
+  let products: ReturnType<typeof extractCltProducts> | undefined;
+  if (override === undefined) {
+    // Apple prepends each new macOS major to the merged catalog's version list.
+    // Bound the lookahead in case the server starts answering every guessed URL.
+    let versions = BASE_CATALOG_VERSIONS;
+    for (let major = BASE_CATALOG_MAJOR + 1; major <= BASE_CATALOG_MAJOR + 8; major++) {
+      versions = `${major}-${versions}`;
+      const url = mergedCatalogUrl(versions);
+      try {
+        const next = extractCltProducts(await fetchCatalog(url, true));
+        if (!next.some((p) => p.packages.some(isSdkPayload))) {
+          log(`Newer catalog has no CLT SDK packages; using ${catalogUrl}`);
+          break;
+        }
+        catalogUrl = url;
+        products = next;
+      } catch (err) {
+        if (!(err instanceof HttpStatusError && (err.status === 404 || err.status === 410))) {
+          log(`Could not check for a newer catalog (${err}); using ${catalogUrl}`);
+        }
+        break;
+      }
+    }
+  }
+  return { catalogUrl, products: products ?? extractCltProducts(await fetchCatalog(catalogUrl)) };
 }
 
 /** Pull the human title + version out of a .dist installer script. */
@@ -213,10 +259,14 @@ async function peekSdkName(pkg: SdkPackage): Promise<string | undefined> {
 
 export async function getManifest(opts: GlobalOpts, forceRefresh = false): Promise<Manifest> {
   const cachePath = path.join(opts.cacheDir, "manifest.json");
-  if (!forceRefresh && fs.existsSync(cachePath)) {
+  if ((!forceRefresh || opts.offline) && fs.existsSync(cachePath)) {
     try {
       const m = JSON.parse(fs.readFileSync(cachePath, "utf8")) as Manifest;
-      if (m.catalogUrl === opts.catalog && Array.isArray(m.releases)) {
+      const matches =
+        opts.catalog === undefined
+          ? opts.offline || m.catalogMode === "auto"
+          : m.catalogUrl === opts.catalog;
+      if (matches && Array.isArray(m.releases)) {
         const age = Date.now() - new Date(m.fetchedAt).getTime();
         if (opts.offline || age < 24 * 3600 * 1000) return m;
       }
@@ -230,21 +280,16 @@ export async function getManifest(opts: GlobalOpts, forceRefresh = false): Promi
     );
 
   log(`Fetching Apple software update catalog…`);
-  const catalog = await fetchCatalog(opts.catalog);
-  const products = extractCltProducts(catalog);
+  const { catalogUrl, products } = await discoverCatalog(opts.catalog);
   log(`Resolving ${products.length} Command Line Tools releases…`);
 
   const releases = await mapLimit(products, 8, async (p) => {
-    const sdkPkgs = p.packages
-      .filter((x) => isSdkPackage(x.url))
-      .map<SdkPackage>((x) => ({
-        fileName: x.url.split("/").pop() ?? "pkg",
-        url: x.url,
-        size: x.size,
-        digest: x.digest,
-      }))
-      // Tiny stub packages (a few KiB) are uninstall/cleanup helpers.
-      .filter((x) => x.size > 1024 * 1024);
+    const sdkPkgs = p.packages.filter(isSdkPayload).map<SdkPackage>((x) => ({
+      fileName: x.url.split("/").pop() ?? "pkg",
+      url: x.url,
+      size: x.size,
+      digest: x.digest,
+    }));
     const info = p.distributionUrl
       ? await fetchDistInfo(p.distributionUrl).catch(() => ({
           title: "Command Line Tools",
@@ -279,7 +324,8 @@ export async function getManifest(opts: GlobalOpts, forceRefresh = false): Promi
   filtered.reverse();
 
   const manifest: Manifest = {
-    catalogUrl: opts.catalog,
+    catalogUrl,
+    catalogMode: opts.catalog === undefined ? "auto" : undefined,
     fetchedAt: new Date().toISOString(),
     releases: filtered,
   };

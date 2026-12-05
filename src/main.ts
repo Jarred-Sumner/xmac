@@ -2,7 +2,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { DEFAULT_SUCATALOG, die, log, setQuiet, VERSION, XmacError } from "./util";
+import { die, log, setQuiet, VERSION, XmacError } from "./util";
 import {
   checkLicense,
   cmdDownload,
@@ -32,7 +32,7 @@ COMMANDS:
 
 GLOBAL OPTIONS:
   --cache-dir <DIR>     Cache directory [default: ./.xmac-cache]
-  --catalog <URL>       Apple software-update catalog URL to use
+  --catalog <URL>       Use this catalog instead of auto-discovery
   --offline             Never hit the network; fail if the cache is missing
   --json                Machine-readable output (list)
   -q, --quiet           Suppress progress output
@@ -168,9 +168,7 @@ export async function main() {
     cacheDir: path.resolve(
       String(args.flags.get("--cache-dir") ?? process.env["XMAC_CACHE_DIR"] ?? "./.xmac-cache"),
     ),
-    catalog: String(
-      args.flags.get("--catalog") ?? process.env["XMAC_CATALOG"] ?? DEFAULT_SUCATALOG,
-    ),
+    catalog: (args.flags.get("--catalog") as string | undefined) ?? process.env["XMAC_CATALOG"],
     offline: Boolean(args.flags.get("--offline")),
     json: Boolean(args.flags.get("--json")),
   };
